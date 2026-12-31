@@ -154,3 +154,22 @@ def test_ring_and_voice_start_a_call(monkeypatch):
     pace.mark_call("a")
     pace.mark_call("a", 1)  # Talking never shortens the time to answer.
     assert pace._calls["a"] - time.monotonic() > 60
+
+
+def test_voice_switches_the_session_to_call_mode(monkeypatch):
+    monkeypatch.setattr(pace, "_calls", {})
+
+    async def run():
+        out = []
+        local = {"host": "127.0.0.1", "local_key": "k" * 16, "schema": [{"code": "accessory_lock"}]}
+        session = lan.LanSession({"camera_id": "cam", "local": local}, "u", lambda *a: out.append(a))
+        session.packet("video", b"x", 0, True)
+        assert not out  # Held in camera mode.
+        session.talker.audio, session.talker.media_conv = (0, 0, 1, 0), 1 << 16
+        monkeypatch.setattr(session.talker, "_run", lambda: asyncio.sleep(0))
+        session.talker.write(b"\xff" * 160)
+        session.packet("video", b"y", 0, True)
+        session.packet("audio", b"z", 0, False)
+        assert [o[1] for o in out] == [b"x", b"z"] and session.smoother.stats["mode"] == "call"
+        session.smoother.close()
+    asyncio.run(run())

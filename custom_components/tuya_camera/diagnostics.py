@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 
 from . import VERSION
 
-SESSION_FACTS = ("since", "until", "ended", "camera_closed", "clarity", "pace", "stalls")
+SESSION_FACTS = ("since", "until", "ended", "camera_closed", "clarity", "pace", "stalls", "talk")
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict:

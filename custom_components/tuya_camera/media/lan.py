@@ -31,6 +31,7 @@ from .crypto import (
 )
 from .kcp import KCP
 from .pace import Smoother, in_call
+from .talk import Talker
 
 SIGNAL_PORT = 6668
 SIGNAL_WRITE_TIMEOUT = 5.0
@@ -356,6 +357,8 @@ class LanSession(asyncio.DatagramProtocol):
         self.offered_key = b""
         self.trace: dict = {"since": datetime.now(UTC).strftime("%H:%M:%S"), "stage": "not_started",
                             "keys_equal": None, "replies": [], "kcp": {}, "media_commands": {}, "nal_types": {}, "opened_with": {}, "camera_closed": None}
+        self.talker = Talker(self)
+        self.trace["talk"] = self.talker.stats
         # Only video intercoms (the ones with a door relay) are known to need this.
         self.smoother = None
         if any(dp.get("code") == "accessory_lock" for dp in self.local.get("schema", [])):
@@ -640,8 +643,11 @@ class LanSession(asyncio.DatagramProtocol):
                 continue
             self._count("opened_with", name)
             if plain.startswith(CONTROL_MAGIC):
+                self.talker.control(plain)
                 self._control_reply(plain)
             else:
+                if self.talker.media_conv is None:
+                    self.talker.media_conv = conv
                 if len(plain) >= 4:
                     self._count("media_commands", hex(struct.unpack_from("<I", plain)[0]))
                 self._media(data, key)
@@ -745,6 +751,7 @@ class LanSession(asyncio.DatagramProtocol):
     async def close(self) -> None:
         if self.smoother:
             self.smoother.close()
+        await self.talker.close()
         try:
             if not self._owns_signaling and self._session_header and not self.signaling.failed.is_set():
                 with suppress(OSError, ConnectionError, TimeoutError):

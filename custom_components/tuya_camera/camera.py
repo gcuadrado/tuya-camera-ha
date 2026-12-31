@@ -6,7 +6,12 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 
-from homeassistant.components.camera import Camera, CameraEntityFeature, get_dynamic_camera_stream_settings
+from homeassistant.components.camera import (
+    Camera,
+    CameraEntityCapabilities,
+    CameraEntityFeature,
+    get_dynamic_camera_stream_settings,
+)
 from homeassistant.components.stream import Stream, create_stream
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -38,6 +43,10 @@ class TuyaCamera(Camera):
         self._stream_creation_lock = asyncio.Lock()
         self._battery = any(dp.get("code") == "wireless_electricity"
                             for dp in camera.get("local", {}).get("schema", []))
+        # Only video intercoms (the ones with a door relay) have been given talk.
+        if not self._battery and any(dp.get("code") == "accessory_lock"
+                                     for dp in camera.get("local", {}).get("schema", [])):
+            self._attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
         self._attr_unique_id = f"{self._camera_id}_camera"
         self._attr_device_info = {
             "identifiers": {(DOMAIN, self._camera_id)}, "name": camera["camera_name"],

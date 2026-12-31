@@ -26,6 +26,20 @@ L16_MONO_8K = "L16/8000/1"
 G711_CODECS = (PCMU_MONO_8K, PCMA_MONO_8K)
 REQUEST_TIMEOUT = 65
 WRITE_TIMEOUT = 5
+BACKCHANNEL = "www.onvif.org/ver20/backchannel"
+
+
+def rtp_payload(packet: bytes, payload_type: int) -> bytes | None:
+    """Payload of one RTP packet, without its header extension and padding."""
+    if len(packet) < 12 or packet[0] >> 6 != 2 or packet[1] & 0x7F != payload_type:
+        return None
+    start = 12 + 4 * (packet[0] & 15)
+    if packet[0] & 0x10:
+        if len(packet) < start + 4:
+            return None
+        start += 4 + 4 * struct.unpack_from("!H", packet, start + 2)[0]
+    end = len(packet) - (packet[-1] if packet[0] & 0x20 else 0)
+    return packet[start:end] if start < end else None
 
 
 def rtp(payload: bytes, sequence: int, timestamp: int, kind: str, marker: bool = False) -> bytes:
@@ -197,7 +211,13 @@ class MediaSource:
             else:
                 queue.put_nowait((kind, outgoing))
 
-    def sdp(self, base: str, queue: asyncio.Queue | None = None) -> str:
+    @property
+    def talker(self):
+        """The running session's way to talk back, once the camera said it has one."""
+        talker = getattr(self.session, "talker", None)
+        return talker if getattr(talker, "supported", False) is True else None
+
+    def sdp(self, base: str, queue: asyncio.Queue | None = None, *, talk: bool = False) -> str:
         audio_codec = getattr(self.session, "audio_codec", self.audio_codec) if self.session else self.audio_codec
         if queue is not None:
             if queue in self._direct and audio_codec not in G711_CODECS:
@@ -212,7 +232,9 @@ class MediaSource:
                              "m=video 0 RTP/AVP 96", f"a=rtpmap:96 {'H265' if self.hevc else 'H264'}/90000",
                              *( [] if self.hevc else [fmtp] ),
                              f"a=control:{base}/video", "m=audio 0 RTP/AVP 97",
-                             f"a=rtpmap:97 {audio_codec}", f"a=control:{base}/audio", ""))
+                             f"a=rtpmap:97 {audio_codec}", f"a=control:{base}/audio",
+                             *(("m=audio 0 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", f"a=control:{base}/talk",
+                                "a=sendonly") if talk else ()), ""))
 
 
 class RtspServer:
@@ -317,6 +339,8 @@ class RtspConnection:
         self.sources, self.reader, self.writer = sources, reader, writer
         self.source = self.queue = self.sender = None
         self.channels = {}
+        self.talk_channel: int | None = None
+        self.offers_talk = False
         self.snapshot = False
         self._play_timer: asyncio.TimerHandle | None = None
         self._session_monitor: asyncio.Task | None = None
@@ -352,7 +376,10 @@ class RtspConnection:
             first = await self.reader.readexactly(1)
             if first == b"$":
                 frame = await self.reader.readexactly(3)
-                await self.reader.readexactly(struct.unpack_from("!H", frame, 1)[0])
+                packet = await self.reader.readexactly(struct.unpack_from("!H", frame, 1)[0])
+                if (frame[0] == self.talk_channel and (talker := self.source.talker)
+                        and (audio := rtp_payload(packet, 0))):
+                    talker.write(audio)
                 return None
             request = first + await self.reader.readuntil(b"\r\n\r\n")
             lines = request.decode().split("\r\n")
@@ -385,7 +412,7 @@ class RtspConnection:
         if self._session_monitor:
             self._session_monitor.remove_done_callback(self._session_ended)
 
-    async def describe(self, seq, url, base_path):
+    async def describe(self, seq, url, base_path, *, talk=False):
         if self.source is not None or base_path not in self.sources:
             await self.response(seq, 404)
             return False
@@ -411,8 +438,9 @@ class RtspConnection:
                 self.queue = acquisition.result()
         if self.direct:
             self._watch_direct_session()
+        self.offers_talk = talk and self.source.talker is not None
         await self.response(seq, headers={"Content-Type": "application/sdp", "Content-Base": url.rstrip("/") + "/"},
-                            body=self.source.sdp(url.rstrip("/"), queue=self.queue))
+                            body=self.source.sdp(url.rstrip("/"), queue=self.queue, talk=self.offers_talk))
         return True
 
     async def setup(self, seq, path, headers):
@@ -422,21 +450,26 @@ class RtspConnection:
             return False
         channel = int(transport.split("interleaved=", 1)[1].split("-", 1)[0])
         kind = path.rsplit("/", 1)[-1]
-        if not 0 <= channel < 255 or kind not in ("video", "audio"):
+        if not 0 <= channel < 255 or kind not in ("video", "audio", *(("talk",) if self.offers_talk else ())):
             return False
-        self.channels[kind] = channel
+        if kind == "talk":
+            self.talk_channel = channel
+        else:
+            self.channels[kind] = channel
         await self.response(seq, headers={"Transport": f"RTP/AVP/TCP;unicast;interleaved={channel}-{channel + 1}"})
         return True
 
     async def dispatch(self, method, url, headers):
         seq = headers.get("cseq", "0")
         path = urlsplit(url).path.rstrip("/")
-        base_path = path.removesuffix("/video").removesuffix("/audio")
+        base_path = path.removesuffix("/video").removesuffix("/audio").removesuffix("/talk")
         if method == "OPTIONS":
             await self.response(seq, headers={"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER"})
         elif method == "DESCRIBE":
             self.snapshot = headers.get("user-agent") == "TuyaCameraSnapshot"
-            return await self.describe(seq, url, base_path)
+            # Only the private direct listener, which Home Assistant's WebRTC uses, takes talk.
+            return await self.describe(seq, url, base_path,
+                                       talk=self.direct and headers.get("require") == BACKCHANNEL)
         elif method == "SETUP" and self.source and self.sources.get(base_path) is self.source:
             return await self.setup(seq, path, headers)
         elif method == "PLAY" and self.source and self.channels and self.sender is None:
