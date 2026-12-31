@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from tinytuya import scanner
 
 from .const import DOMAIN
+from .ring import RING_CODES, RING_MARK
 
 PRIVATE_NETWORKS = tuple(IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _LIBRARY_CONTEXT = threading.local()
@@ -175,7 +176,16 @@ class LocalCamera:
         self._cry_until = 0.0
         self._cry_expiry_handle: asyncio.TimerHandle | None = None
         self._event_fingerprints: dict[str, bytes] = {}
+        self.on_ring = None
+        self.ring_trace: list[dict] = []
+        self._ring_values: dict[str, str] = {}
         self._versions = ("3.3", "3.4", "3.5", "3.1")
+
+    def trace_ring(self, source: str, code: str, command: str | None, ring: bool) -> None:
+        """Keep the last call messages for diagnostics: names and times only."""
+        self.ring_trace.append({"at": datetime.now(UTC).isoformat(timespec="seconds"), "source": source,
+                                "code": code, "command": command, "ring": ring})
+        del self.ring_trace[:-20]
 
     def changed(self) -> None:
         async_dispatcher_send(self.hass, self._signal)
@@ -283,6 +293,9 @@ class LocalCamera:
             if key not in dps:
                 continue
             value = dps[key]
+            if code in RING_CODES:
+                self._apply_ring(code, value, live)
+                continue
             if valid_scalar(definition, value):
                 self.values[code] = value
                 self.observed_at[code] = datetime.now(UTC).isoformat()
@@ -302,6 +315,19 @@ class LocalCamera:
                     self._schedule_cry_expiry()
         self.changed()
         return True
+
+    def _apply_ring(self, code: str, value, live: bool) -> None:
+        """Announce a call once; what was there on connecting is not a new call."""
+        if not isinstance(value, str) or value.count(":") != 2:
+            return
+        fresh = value != self._ring_values.get(code)
+        self._ring_values[code] = value
+        if not live or not fresh:
+            return
+        command, is_ring = value.split(":")[1], value.startswith(RING_MARK)
+        self.trace_ring("lan", code, command, is_ring)
+        if is_ring and self.on_ring:
+            self.on_ring("lan", command)
 
     async def _connect_media(self) -> bool:
         """Reuse media-owned signaling without discovery or a second socket."""

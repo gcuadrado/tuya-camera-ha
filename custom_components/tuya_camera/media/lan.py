@@ -11,6 +11,7 @@ import string
 import struct
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from pathlib import Path
 from aioice import stun
 
 from ..lan import valid_scalar
+from ..ring import RING_CODES, RING_MARK, message_command, ring_command
 from .crypto import (
     authenticate,
     encrypt_raw,
@@ -63,6 +65,7 @@ EXTRA_STARTUP = (
     control_command(0x10004, 9, struct.pack("<II", 0, 4)),
     control_command(0x10003, 6, bytes(8)),
 )
+DP_LOG: dict[str, deque] = {}  # When each data point was reported, never its value.
 HD_CLARITY = EXTRA_STARTUP[2]
 STANDARD_CLARITY = control_command(0x10004, 9, struct.pack("<II", 0, 2))
 ESCALATION_DELAY = 3.0
@@ -225,6 +228,7 @@ class LanSignaling:
             str(dp["id"]) for dp in self.local.get("schema", [])
             if dp.get("code") in EVENT_CODES
         }
+        ring_ids = {str(dp["id"]): dp["code"] for dp in self.local.get("schema", []) if dp.get("code") in RING_CODES}
         while True:
             frame = await self._read_raw_frame()
             cmd, body = unpack_signal(self.session_key, frame, version=self.version)
@@ -244,8 +248,21 @@ class LanSignaling:
             if cmd == 10 and self.version == "3.3" and self.battery and not values:
                 self.initial_report.set()
             safe = {}
+            if values:
+                names = {str(dp["id"]): dp["code"] for dp in self.local.get("schema", [])}
+                DP_LOG.setdefault(self.camera["camera_id"], deque(maxlen=60)).append(
+                    (datetime.now(UTC).strftime("%H:%M:%S"), cmd,
+                     [names.get(str(key), f"dp {str(key)[:4]}") for key in list(values)[:30]]))
             for key, value in values.items():
                 key_str = str(key)
+                if key_str in ring_ids:
+                    # Forward the command name and a fingerprint, never links or keys.
+                    if isinstance(value, (str, bytes)) and value:
+                        raw = value.encode() if isinstance(value, str) else value
+                        call = ring_command(ring_ids[key_str], value)
+                        safe[key_str] = (f"{RING_MARK if call else 'other:'}{call or message_command(value) or 'unknown'}"
+                                         f":{hashlib.sha256(raw).hexdigest()}")
+                    continue
                 if key_str in scalar_ids and (
                     type(value) in (bool, int, float) or (isinstance(value, str) and len(value) <= 256)
                 ):

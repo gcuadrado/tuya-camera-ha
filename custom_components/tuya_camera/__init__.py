@@ -27,7 +27,7 @@ from .transcoder import FfmpegRelay
 VERSION = "0.6.0"
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.CAMERA, Platform.SWITCH, Platform.SELECT, Platform.NUMBER,
-             Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+             Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.EVENT]
 
 
 def status_signal(entry_id: str) -> str:

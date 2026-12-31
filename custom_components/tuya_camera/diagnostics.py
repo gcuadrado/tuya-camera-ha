@@ -5,6 +5,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from . import VERSION
+from .media.lan import DP_LOG
 
 SESSION_FACTS = ("since", "until", "ended", "camera_closed", "clarity", "pace", "stalls", "talk")
 
@@ -27,6 +28,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     ]
     return {
         "lan_sessions": sessions,
+        "data_point_log": [list(log) for log in DP_LOG.values()],
         "local_media_stats": media_stats,
         "integration_version": VERSION,
         "media_implementation": "python",
@@ -34,6 +36,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "reauth_required": runtime.media.auth_required,
         "local_controls": [{"status": local.status, "connected": local.connected,
                             "supported_functions": sorted(local.schema), "on_demand": local.on_demand,
+                            "ring_trace": list(local.ring_trace),
                             "last_observed": dict(local.observed_at)}
                            for local in runtime.local_cameras.values()],
         "cameras": [
