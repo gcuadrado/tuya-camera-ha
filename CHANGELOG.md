@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0.post2 — Local video after a missed search (fork)
+
+- Switch to local video as soon as an always-on camera is found on the network.
+  A camera missed by the short search during setup stayed on cloud video until
+  the integration was reloaded.
+
 ## 0.6.0.post1 — Video intercoms (fork)
 
 - Start video on intercoms that ignore the usual commands and skip their first

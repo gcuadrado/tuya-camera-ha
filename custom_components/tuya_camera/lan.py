@@ -177,6 +177,7 @@ class LocalCamera:
         self._cry_expiry_handle: asyncio.TimerHandle | None = None
         self._event_fingerprints: dict[str, bytes] = {}
         self.on_ring = None
+        self.on_found = None  # Called once, when setup missed the camera on the network.
         self.ring_trace: list[dict] = []
         self._ring_values: dict[str, str] = {}
         self._versions = ("3.3", "3.4", "3.5", "3.1")
@@ -426,6 +427,9 @@ class LocalCamera:
                     return False
                 self._ready.set()
                 self.changed()
+                if self.on_found:
+                    found, self.on_found = self.on_found, None
+                    found(host, candidate)
                 return True
             await self._close()
             # A refused/offline socket cannot be repaired by changing protocol.

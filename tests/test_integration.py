@@ -775,3 +775,45 @@ async def test_pending_local_refresh_retries_across_reloads_until_it_succeeds(ha
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+async def test_camera_missed_by_setup_switches_to_local_video_when_found(hass, socket_enabled):
+    from .test_config_flow import LOGIN
+
+    data = {**entry_data(LOGIN), "local_controls_initialized": True, "local_media_initialized": True}
+    schema = [{"id": 1, "code": "basic_flip", "mode": "rw", "property": {"type": "bool"}}]
+    for camera in data["cameras"]:
+        camera["local"] = {"local_key": "a" * 16, "mac": "", "media_password": "saved", "schema": schema}
+    entry = MockConfigEntry(domain=DOMAIN, version=2, unique_id="tuya_smart_account", data=data)
+    entry.add_to_hass(hass)
+    seen = []
+
+    def make_bridge(_session, payload, *_args):
+        seen.append([cam["local"].get("host") for cam in payload["cameras"]])
+        bridge = AsyncMock()
+        bridge.ready, bridge.auth_required, bridge.camera_status = True, False, {}
+        bridge.sources = {cam["camera_id"]: {"hevc": False} for cam in payload["cameras"]}
+        bridge.source_url.side_effect = lambda cid: f"rtsp://127.0.0.1:1234/{cid}"
+        return bridge
+
+    with patch.object(FFmpegManager, "async_get_version", return_value=("7.0.2", 7)), \
+         patch("custom_components.tuya_camera.MediaRuntime", side_effect=make_bridge), \
+         patch("custom_components.tuya_camera.discover",
+               side_effect=lambda _id, _mac, host, version: (host, version) if host else None), \
+         patch("custom_components.tuya_camera.lan.LocalCamera.start", AsyncMock()):
+        assert await async_setup_component(hass, "ffmpeg", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert seen == [[None, None]]
+        first = entry.runtime_data.local_cameras["one"]
+
+        first.on_found("192.168.0.81", "3.5")  # No local video for this protocol: stay as is.
+        await hass.async_block_till_done()
+        assert len(seen) == 1
+
+        first.on_found("192.168.0.81", "3.4")
+        await hass.async_block_till_done()
+        assert seen == [[None, None], ["192.168.0.81", None]]
+        assert entry.data["cameras"][0]["local"]["version"] == "3.4"
+        assert entry.runtime_data.local_cameras["one"].on_found is None
+        assert await hass.config_entries.async_unload(entry.entry_id)

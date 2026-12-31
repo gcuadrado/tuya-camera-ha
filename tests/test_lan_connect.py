@@ -186,3 +186,23 @@ async def test_battery_startup_drain_aborts_before_refresh_when_window_closes(ha
         assert not local._ready.is_set()
     finally:
         await local.stop()
+
+
+async def test_found_camera_is_reported_once(hass):
+    """Setup can switch to local video after its own search missed the camera."""
+    device = ScriptedDevice([], {"dps": {"101": True}})
+    local = lan.LocalCamera(hass, "entry", CAMERA)
+    found = []
+    local.on_found = lambda *endpoint: found.append(endpoint)
+    try:
+        with patch.object(lan, "discover", return_value=None):
+            assert not await local._connect()
+        assert found == []
+        with patch.object(lan, "discover", return_value=("192.168.0.81", "3.4")), \
+             patch.object(lan.tinytuya, "Device", return_value=device), \
+             patch.object(local, "_apply", return_value=True):
+            assert await local._connect()
+            assert await local._connect()
+        assert found == [("192.168.0.81", "3.4")]
+    finally:
+        await local.stop()

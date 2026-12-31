@@ -21,10 +21,11 @@ from .api import TuyaCameraApi
 from .const import CONF_CAMERAS, DOMAIN
 from .lan import LocalCamera, discover
 from .media.cloud import MediaAuthenticationError, MediaError
+from .media.lan import SUPPORTED_LAN_VERSIONS
 from .media.runtime import MediaRuntime
 from .transcoder import FfmpegRelay
 
-VERSION = "0.6.0.post1"
+VERSION = "0.6.0.post2"
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.CAMERA, Platform.SWITCH, Platform.SELECT, Platform.NUMBER,
              Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.EVENT]
@@ -135,6 +136,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_CAMERAS: updated})
             async_dispatcher_send(hass, status_signal(entry.entry_id))
 
+    @callback
+    def camera_found(camera_id: str, host: str, version: str) -> None:
+        """Move to local video when the short search during setup missed the camera."""
+        if version not in SUPPORTED_LAN_VERSIONS:
+            return
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_CAMERAS: [
+            {**cam, "local": {**cam["local"], "host": host, "version": version}}
+            if cam["camera_id"] == camera_id else cam
+            for cam in entry.data[CONF_CAMERAS]
+        ]})
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
     media = MediaRuntime(async_get_clientsession(hass), entry.data, changed, reauth, audio_codec_detected)
     runtime = RuntimeData(media, {})
     try:
@@ -148,6 +161,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 local.media_client = media
                 if local.on_demand:
                     media.telemetry_handlers[camera["camera_id"]] = local.media_telemetry
+            elif not local.on_demand and local.config.get("media_password") and not local.config.get("host"):
+                local.on_found = partial(camera_found, camera["camera_id"])
             runtime.local_cameras[camera["camera_id"]] = local
         for camera in entry.data[CONF_CAMERAS]:
             camera_id = camera["camera_id"]
