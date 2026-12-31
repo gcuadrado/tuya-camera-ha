@@ -6,6 +6,9 @@ from homeassistant.components.button import ButtonEntity
 from .const import CONF_CAMERAS
 from .entity import PTZ_DIRECTIONS, LocalEntity, supported
 
+# Entrance relays of video intercoms. Pressing one drives a real door or gate.
+LOCKS = (("accessory_lock", "Open door 1"), ("accessory_lock2", "Open door 2"))
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     entities = []
@@ -18,6 +21,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     entities.append(CameraActionButton(entry, camera, "ptz_control", raw_value, key, name))
         if supported(local, "ptz_stop", "bool", writable=True):
             entities.append(CameraActionButton(entry, camera, "ptz_stop", True, "ptz_stop", "PTZ stop"))
+        for code, name in LOCKS:
+            if supported(local, code, "bool", writable=True):
+                entities.append(CameraActionButton(entry, camera, code, True, code, name))
     if entities:
         async_add_entities(entities)
 
