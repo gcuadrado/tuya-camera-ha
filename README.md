@@ -13,6 +13,21 @@
 
 [Documentation](docs/README.md) · [Releases](https://github.com/eduardobittencourt/tuya-camera-ha/releases) · [Changelog](CHANGELOG.md)
 
+> [!NOTE]
+> This is a fork of [eduardobittencourt/tuya-camera-ha](https://github.com/eduardobittencourt/tuya-camera-ha)
+> 0.6.0 for **Tuya video intercoms**. It has been tried with one Trudian TD-R88PHY only. Install it as a
+> custom repository; the catalog links below lead to the original project. Both use the `tuya_camera`
+> domain, so only one of them can be installed.
+
+## Added for video intercoms
+
+- Video on devices that ignore the usual start commands, with a steadier rhythm on weak Wi-Fi.
+- Two-way audio, a doorbell event and buttons for the door relays.
+- A short delay during calls, and recovery when the intercom stops sending.
+
+The door buttons act at once and without confirmation: add one in the dashboard, and be careful with
+automations and voice assistants. The microphone needs Home Assistant to be opened over HTTPS.
+
 ## Features
 
 - Native camera entities with live video, audio and fresh JPEG snapshots.
@@ -62,7 +77,7 @@ verified features and evidence. Discovery alone does not establish playback supp
 - Private Tuya mobile APIs can change; model, firmware and app account affect compatibility.
 - Internet is required for authentication and signaling. Media can be direct or
   relayed through TURN; fully offline operation is not established.
-- PTZ, two-way audio and interactive MFA/captcha are not supported.
+- PTZ and interactive MFA/captcha are not supported. Two-way audio is limited to video intercoms.
 - Battery cameras may need cloud wake; long idle/wake cycles and battery endurance
   remain unverified. The first snapshot can exceed Home Assistant's timeout.
 - H.265 conversion uses software encoding and can be expensive on small hosts.

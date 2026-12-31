@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Video intercoms (fork)
+
+- Start video on intercoms that ignore the usual commands and skip their first
+  black pictures in snapshots.
+- Add door relay buttons, a doorbell event and two-way audio.
+- Smooth the video on weak Wi-Fi, shorten the delay during calls and recover
+  the stream when the intercom stops sending.
+
 ## 0.6.0 — QR code login and stale device cleanup
 
 - Add QR code sign-in and reconnection for Tuya Smart and Smart Life accounts,
