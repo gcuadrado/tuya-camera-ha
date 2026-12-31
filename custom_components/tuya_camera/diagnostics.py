@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 
 from . import VERSION
 
-SESSION_FACTS = ("since", "until", "ended", "camera_closed")
+SESSION_FACTS = ("since", "until", "ended", "camera_closed", "clarity", "pace", "stalls")
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict:
@@ -20,7 +20,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             except Exception:  # noqa: BLE001 - never expose IPC/dependency details
                 media_stats.append({"active": False})
     sessions = [
-        {key: value for key, value in trace.items()
+        {key: list(value) if key == "stalls" else value for key, value in trace.items()
          if key in SESSION_FACTS}
         | {"video": stats["Video"], "audio": stats["Audio"]}
         for history in runtime.media.lan_history.values() for trace, stats in history

@@ -30,6 +30,7 @@ from .crypto import (
     unpack_signal_bytes,
 )
 from .kcp import KCP
+from .pace import Smoother, in_call
 
 SIGNAL_PORT = 6668
 SIGNAL_WRITE_TIMEOUT = 5.0
@@ -61,7 +62,10 @@ EXTRA_STARTUP = (
     control_command(0x10004, 9, struct.pack("<II", 0, 4)),
     control_command(0x10003, 6, bytes(8)),
 )
+HD_CLARITY = EXTRA_STARTUP[2]
+STANDARD_CLARITY = control_command(0x10004, 9, struct.pack("<II", 0, 2))
 ESCALATION_DELAY = 3.0
+INTERCOM_DELAY = 0.2
 MAX_TRACE = 24
 
 
@@ -352,6 +356,11 @@ class LanSession(asyncio.DatagramProtocol):
         self.offered_key = b""
         self.trace: dict = {"since": datetime.now(UTC).strftime("%H:%M:%S"), "stage": "not_started",
                             "keys_equal": None, "replies": [], "kcp": {}, "media_commands": {}, "nal_types": {}, "opened_with": {}, "camera_closed": None}
+        # Only video intercoms (the ones with a door relay) are known to need this.
+        self.smoother = None
+        if any(dp.get("code") == "accessory_lock" for dp in self.local.get("schema", [])):
+            self.packet = self.smoother = Smoother(packet, live=lambda: in_call(camera["camera_id"]))
+            self.trace["pace"], self.trace["stalls"] = self.smoother.stats, self.smoother.stalls
         self.tasks: set[asyncio.Task] = set()
         self.channels: dict[int, KCP] = {}
         self.peers: dict[int, tuple[str, int]] = {}
@@ -531,12 +540,23 @@ class LanSession(asyncio.DatagramProtocol):
 
     async def _escalate(self, login: bytes, delay: float) -> None:
         """Try the known start variants inside this one session, stopping at the first video."""
-        await asyncio.sleep(ESCALATION_DELAY)
+        # Intercoms are known to need the extra commands, so do not wait for them.
+        await asyncio.sleep(INTERCOM_DELAY if self.smoother else ESCALATION_DELAY)
         if self.stats["Video"]:
             return
         self.trace["stage"] = "extra_commands"
-        await self._send_control(self.aes_key, EXTRA_STARTUP, delay)
+        extra = EXTRA_STARTUP
+        light = self.smoother is not None and in_call(self.camera["camera_id"])
+        if light:
+            # A lighter picture crosses the Wi-Fi sooner, which is what a call needs.
+            extra = tuple(STANDARD_CLARITY if message is HD_CLARITY else message for message in EXTRA_STARTUP)
+        self.trace["clarity"] = "standard" if light else "hd"
+        await self._send_control(self.aes_key, extra, delay)
         await asyncio.sleep(ESCALATION_DELAY)
+        if light and not self.stats["Video"]:
+            self.trace["clarity"] = "hd"
+            await self._send_control(self.aes_key, EXTRA_STARTUP[2:], delay)
+            await asyncio.sleep(ESCALATION_DELAY)
         # A control reply proves the camera reads our records, so the key is not the problem.
         if self.stats["Video"] or self.trace["replies"] or self.offered_key == self.aes_key:
             return
@@ -723,6 +743,8 @@ class LanSession(asyncio.DatagramProtocol):
         await self.signaling.set_dp(index, value)
 
     async def close(self) -> None:
+        if self.smoother:
+            self.smoother.close()
         try:
             if not self._owns_signaling and self._session_header and not self.signaling.failed.is_set():
                 with suppress(OSError, ConnectionError, TimeoutError):

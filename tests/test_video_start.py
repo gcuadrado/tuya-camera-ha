@@ -8,7 +8,7 @@ import time
 import pytest
 from aioice import stun
 
-from custom_components.tuya_camera.media import lan, runtime
+from custom_components.tuya_camera.media import lan, pace, runtime
 from custom_components.tuya_camera.media.crypto import (
     authenticate,
     encrypt_raw,
@@ -148,6 +148,23 @@ async def test_working_camera_never_leaves_the_upstream_sequence(monkeypatch):
 async def test_extra_commands_start_video(monkeypatch):
     session, _ = await attempt(monkeypatch, Camera(starts_on=6), 4)
     assert session.stats["Video"] and session.trace["stage"] == "extra_commands"
+
+
+LOCK = {"id": 1, "code": "accessory_lock", "property": {"type": "bool"}}
+
+
+async def test_intercom_asks_for_the_light_picture_in_a_call_only(monkeypatch):
+    monkeypatch.setattr(pace, "_calls", {})
+    session, _ = await attempt(monkeypatch, Camera(starts_on=6), 4, [LOCK])
+    assert session.stats["Video"] and session.trace["clarity"] == "hd"
+    pace.mark_call("cam")
+    camera = Camera(starts_on=6)
+    session, _ = await attempt(monkeypatch, camera, 4, [LOCK])
+    assert session.stats["Video"] and session.trace["clarity"] == "standard"
+    session, _ = await attempt(monkeypatch, Camera(), 3, [LOCK])
+    assert session.trace["clarity"] == "hd"
+    session, _ = await attempt(monkeypatch, Camera(starts_on=6), 4)
+    assert session.trace["clarity"] == "hd"
 
 
 async def test_offer_key_starts_video(monkeypatch):
