@@ -128,7 +128,7 @@ async def scene(monkeypatch, camera, act, require=True, direct=True):
     return sessions[0], client
 
 
-async def test_voice_reaches_the_speaker_and_it_closes(monkeypatch):
+async def test_voice_reaches_the_speaker_and_it_closes(monkeypatch, socket_enabled):
     camera = Intercom()
 
     async def act(client, session):
@@ -152,7 +152,7 @@ async def test_voice_reaches_the_speaker_and_it_closes(monkeypatch):
     assert .5 < first[-1][0] - first[0][0] < 1.6    # real time, not a burst
 
 
-async def test_pcm_devices_get_16k(monkeypatch):
+async def test_pcm_devices_get_16k(monkeypatch, socket_enabled):
     camera = Intercom(codec=0x81, rate=3)
 
     async def act(client, session):
@@ -163,7 +163,7 @@ async def test_pcm_devices_get_16k(monkeypatch):
 
 
 @pytest.mark.parametrize("result", [2, None])
-async def test_refusal_or_silence_keeps_video_and_sends_stop(monkeypatch, result):
+async def test_refusal_or_silence_keeps_video_and_sends_stop(monkeypatch, socket_enabled, result):
     monkeypatch.setattr(talk, "REPLY_TIMEOUT", .5)
     camera = Intercom(result=result)
 
@@ -177,7 +177,7 @@ async def test_refusal_or_silence_keeps_video_and_sends_stop(monkeypatch, result
 
 
 @pytest.mark.parametrize(("require", "direct"), [(False, True), (True, False)])
-async def test_talk_is_only_for_direct_viewers_that_ask(monkeypatch, require, direct):
+async def test_talk_is_only_for_direct_viewers_that_ask(monkeypatch, socket_enabled, require, direct):
     camera = Intercom()
 
     async def act(client, session):

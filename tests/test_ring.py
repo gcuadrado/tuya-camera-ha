@@ -158,7 +158,8 @@ def test_diagnostics_list_sessions_without_secrets(ha, monkeypatch):
     monkeypatch.delitem(sys.modules, "custom_components.tuya_camera.diagnostics", raising=False)
     diagnostics = importlib.import_module("custom_components.tuya_camera.diagnostics")
     from custom_components.tuya_camera.media import runtime
-    data = {"cameras": [], "uid": "secret-uid"}
+    data = {"application": "tuya_smart", "username": "test", "api_host": "a1.tuyaus.com", "sid": "sid",
+            "ecode": "ecode", "phone_device_id": "phone", "cameras": [], "uid": "secret-uid"}
     media = runtime.MediaRuntime(None, data, lambda: None, lambda: None)
 
     async def run():

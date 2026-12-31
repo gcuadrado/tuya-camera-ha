@@ -136,7 +136,7 @@ async def attempt(monkeypatch, camera, seconds, schema=()):
     return session, packets
 
 
-async def test_working_camera_never_leaves_the_upstream_sequence(monkeypatch):
+async def test_working_camera_never_leaves_the_upstream_sequence(monkeypatch, socket_enabled):
     camera = Camera(starts_on=0x10003)
     session, packets = await attempt(monkeypatch, camera, 3)
     assert session.stats["Video"] and packets[0][1] == SPS
@@ -145,7 +145,7 @@ async def test_working_camera_never_leaves_the_upstream_sequence(monkeypatch):
     assert 6 not in camera.seen
 
 
-async def test_extra_commands_start_video(monkeypatch):
+async def test_extra_commands_start_video(monkeypatch, socket_enabled):
     session, _ = await attempt(monkeypatch, Camera(starts_on=6), 4)
     assert session.stats["Video"] and session.trace["stage"] == "extra_commands"
 
@@ -153,7 +153,7 @@ async def test_extra_commands_start_video(monkeypatch):
 LOCK = {"id": 1, "code": "accessory_lock", "property": {"type": "bool"}}
 
 
-async def test_intercom_asks_for_the_light_picture_in_a_call_only(monkeypatch):
+async def test_intercom_asks_for_the_light_picture_in_a_call_only(monkeypatch, socket_enabled):
     monkeypatch.setattr(pace, "_calls", {})
     session, _ = await attempt(monkeypatch, Camera(starts_on=6), 4, [LOCK])
     assert session.stats["Video"] and session.trace["clarity"] == "hd"
@@ -167,13 +167,13 @@ async def test_intercom_asks_for_the_light_picture_in_a_call_only(monkeypatch):
     assert session.trace["clarity"] == "hd"
 
 
-async def test_offer_key_starts_video(monkeypatch):
+async def test_offer_key_starts_video(monkeypatch, socket_enabled):
     session, _ = await attempt(monkeypatch, Camera(starts_on=0x10003, read_with="offer"), 6)
     assert session.stats["Video"] and session.trace["stage"] == "offer_key"
     assert session.trace["keys_equal"] is False
 
 
-async def test_control_replies_skip_offer_key_and_hide_the_token(monkeypatch):
+async def test_control_replies_skip_offer_key_and_hide_the_token(monkeypatch, socket_enabled):
     session, _ = await attempt(monkeypatch, Camera(), 3)
     assert not session.stats["Video"] and session.trace["stage"] == "extra_commands"
     assert session.trace["replies"]
@@ -183,19 +183,21 @@ async def test_control_replies_skip_offer_key_and_hide_the_token(monkeypatch):
         assert secret not in text
 
 
-async def test_echoed_key_skips_offer_key(monkeypatch):
+async def test_echoed_key_skips_offer_key(monkeypatch, socket_enabled):
     session, _ = await attempt(monkeypatch, Camera(echo=True, replies=False), 3)
     assert session.trace["keys_equal"] is True and session.trace["stage"] == "extra_commands"
 
 
-async def test_silent_camera_and_close_reason_are_recorded(monkeypatch):
+async def test_silent_camera_and_close_reason_are_recorded(monkeypatch, socket_enabled):
     session, _ = await attempt(monkeypatch, Camera(replies=False, close_reason=12), 4)
     assert session.trace["stage"] == "offer_key" and session.trace["camera_closed"] == 12
     assert session.trace["kcp"].get("0:ack") and not session.trace["replies"]
 
 
 def test_pause_after_two_sessions_without_video(monkeypatch):
-    media = runtime.MediaRuntime(None, {"cameras": [], "uid": "u"}, lambda: None, lambda: None)
+    data = {"application": "tuya_smart", "username": "test", "api_host": "a1.tuyaus.com", "sid": "sid",
+            "ecode": "ecode", "phone_device_id": "phone", "cameras": [], "uid": "u"}
+    media = runtime.MediaRuntime(None, data, lambda: None, lambda: None)
     def finished(video=0):
         session = lan.LanSession({"local": {"host": "127.0.0.1", "local_key": KEY.decode()}}, "u", lambda *_: None)
         session.phase, session.stats["Video"] = "media", video

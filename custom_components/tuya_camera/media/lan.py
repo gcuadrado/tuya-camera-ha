@@ -251,7 +251,7 @@ class LanSignaling:
                 self.initial_report.set()
             safe = {}
             if values:
-                names = {str(dp["id"]): dp["code"] for dp in self.local.get("schema", [])}
+                names = {str(dp["id"]): dp.get("code", "unnamed") for dp in self.local.get("schema", [])}
                 DP_LOG.setdefault(self.camera["camera_id"], deque(maxlen=60)).append(
                     (datetime.now(UTC).strftime("%H:%M:%S"), cmd,
                      [names.get(str(key), f"dp {str(key)[:4]}") for key in list(values)[:30]]))

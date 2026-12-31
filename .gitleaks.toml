@@ -16,3 +16,10 @@ condition = "AND"
 paths = ['''^tests/test_(api|lan|payload)\.py$''']
 regexTarget = "secret"
 regexes = ['''^test-lan-key1234$''']
+
+[[rules.allowlists]]
+description = "Exact made-up keys of the synthetic intercom tests"
+condition = "AND"
+paths = ['''^tests/test_(pace|ring)\.py$''']
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef$''', '''^secret-key-12345$''']
