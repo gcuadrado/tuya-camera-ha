@@ -26,6 +26,9 @@ L16_MONO_8K = "L16/8000/1"
 G711_CODECS = (PCMU_MONO_8K, PCMA_MONO_8K)
 REQUEST_TIMEOUT = 65
 WRITE_TIMEOUT = 5
+KEEPALIVE = 1.5  # Players give up after 5 silent seconds.
+REPLACE_TRIES, REPLACE_TIMEOUT, REPLACE_PAUSE = 3, 12, 1.0
+MAX_REPLACED_PER_MINUTE = 6
 BACKCHANNEL = "www.onvif.org/ver20/backchannel"
 
 
@@ -88,6 +91,11 @@ class MediaSource:
         self.audio_codec = L16_MONO_8K
         self.video_seen = False
         self.last_report = 0
+        self.last_sent = 0.0
+        self.last_stamp = {"video": 0, "audio": 0}
+        self.audio_shift = 0
+        self._shift_audio_from: float | None = None
+        self._replaced: list[float] = []
 
     async def acquire(self, *, direct: bool = False) -> asyncio.Queue:
         async with self.lock:
@@ -118,11 +126,65 @@ class MediaSource:
             return queue
 
     async def _watch(self):
-        await self.session.failed.wait()
+        while True:
+            await self._wait_failed()
+            if not await self._replace_session():
+                break
         for queue in self.consumers:
             if queue.full():
                 queue.get_nowait()
             queue.put_nowait(None)
+
+    async def _wait_failed(self) -> None:
+        """Wait for the end of the session, keeping its players from timing out."""
+        while getattr(self.session, "seamless", False) is True and not self.session.failed.is_set():
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.session.failed.wait(), .5)
+            self._keep_alive()
+        await self.session.failed.wait()
+
+    def _keep_alive(self) -> None:
+        if time.monotonic() - self.last_sent > KEEPALIVE:
+            for parameter in self.parameters.values():
+                self._broadcast("video", parameter, self.last_stamp["video"], False)
+
+    async def _replace_session(self) -> bool:
+        """Open a new camera session under the same viewers."""
+        if getattr(self.session, "seamless", False) is not True:
+            return False
+        now = time.monotonic()
+        self._replaced = [at for at in self._replaced if now - at < 60]
+        if len(self._replaced) >= MAX_REPLACED_PER_MINUTE:
+            return False
+        self._replaced.append(now)
+        async with self.lock:
+            old = self.session
+            if old is None or not self.consumers:
+                return False
+            alive = asyncio.create_task(self._stay_alive())
+            try:
+                await old.close()
+                for attempt in range(REPLACE_TRIES):
+                    if attempt:
+                        await asyncio.sleep(REPLACE_PAUSE)
+                    self._shift_audio_from = self.last_sent
+                    try:
+                        async with asyncio.timeout(REPLACE_TIMEOUT):
+                            session = await self.factory(self.packet)
+                    except Exception:  # noqa: BLE001 - any failure is retried, then reported as before
+                        continue
+                    self.session = session
+                    self.audio_codec = getattr(session, "audio_codec", self.audio_codec)
+                    return True
+                return False
+            finally:
+                alive.cancel()
+                await asyncio.gather(alive, return_exceptions=True)
+
+    async def _stay_alive(self) -> None:
+        while True:
+            await asyncio.sleep(.5)
+            self._keep_alive()
 
     async def release(self, queue) -> None:
         async with self.lock:
@@ -147,6 +209,7 @@ class MediaSource:
         self._advertised_audio.clear()
         self.video_seen = False
         self.last_report = 0
+        self.audio_shift, self._shift_audio_from = 0, None
 
     async def stop(self):
         async with self.lock:
@@ -197,6 +260,14 @@ class MediaSource:
     def _broadcast(self, kind, payload, timestamp, marker):
         if kind == "audio" and self.session:
             self.audio_codec = getattr(self.session, "audio_codec", self.audio_codec)
+        if kind == "audio":
+            if self._shift_audio_from is not None:
+                # A new session counts from zero; continue where the last one stopped.
+                pause = int(max(0, time.monotonic() - self._shift_audio_from) * 8000)
+                self.audio_shift = self.last_stamp["audio"] + pause - timestamp
+                self._shift_audio_from = None
+            timestamp = (timestamp + self.audio_shift) & 0xFFFFFFFF
+        self.last_stamp[kind], self.last_sent = timestamp, time.monotonic()
         self.sequence[kind] += 1
         packet = rtp(payload, self.sequence[kind], timestamp, kind, marker)
         for queue in self.consumers:

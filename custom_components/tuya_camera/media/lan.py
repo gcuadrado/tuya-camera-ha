@@ -70,6 +70,8 @@ HD_CLARITY = EXTRA_STARTUP[2]
 STANDARD_CLARITY = control_command(0x10004, 9, struct.pack("<II", 0, 2))
 ESCALATION_DELAY = 3.0
 INTERCOM_DELAY = 0.2
+# An intercom goes silent when its own screen takes the camera during a call.
+NUDGE_AFTER, REPLACE_AFTER = 2.0, 4.5
 MAX_TRACE = 24
 
 
@@ -381,6 +383,8 @@ class LanSession(asyncio.DatagramProtocol):
         if any(dp.get("code") == "accessory_lock" for dp in self.local.get("schema", [])):
             self.packet = self.smoother = Smoother(packet, live=lambda: in_call(camera["camera_id"]))
             self.trace["pace"], self.trace["stalls"] = self.smoother.stats, self.smoother.stalls
+        self.seamless = self.smoother is not None
+        self._nudged = False
         self.tasks: set[asyncio.Task] = set()
         self.channels: dict[int, KCP] = {}
         self.peers: dict[int, tuple[str, int]] = {}
@@ -688,9 +692,24 @@ class LanSession(asyncio.DatagramProtocol):
         while True:
             for channel in self.channels.values():
                 channel.update(int(time.monotonic() * 1000) & 0xFFFFFFFF)
-            if time.monotonic() - self.last_video > 30:
+            silent = time.monotonic() - self.last_video
+            if silent > (REPLACE_AFTER if self.seamless and self.stats["Video"] else 30):
                 raise TimeoutError("Camera media stalled")
+            if self.seamless and self.stats["Video"]:
+                self._nudge(silent)
             await asyncio.sleep(.01)
+
+    def _nudge(self, silent: float) -> None:
+        """Ask once per silence for the video again before giving the session up."""
+        if silent < NUDGE_AFTER / 2 and self._nudged:
+            self._nudged = False
+            self.trace["nudges_answered"] = self.trace.get("nudges_answered", 0) + 1
+        elif silent > NUDGE_AFTER and not self._nudged:
+            self._nudged = True
+            self.trace["nudges"] = self.trace.get("nudges", 0) + 1
+            with suppress(BufferError):
+                for message in (*(bytes.fromhex(raw) for raw in STARTUP[3:]), *EXTRA_STARTUP[2:]):
+                    self._channel(0).send(seal(self.aes_key, message))
 
     def _set_audio_codec(self, codec: str) -> None:
         changed = self.audio_codec != codec
