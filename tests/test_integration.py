@@ -817,3 +817,48 @@ async def test_camera_missed_by_setup_switches_to_local_video_when_found(hass, s
         assert entry.data["cameras"][0]["local"]["version"] == "3.4"
         assert entry.runtime_data.local_cameras["one"].on_found is None
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_late_reports_do_not_toggle_known_entities(hass, socket_enabled, entity_registry, known):
+    """Enabling an entity makes Home Assistant reload the entry 30 seconds later."""
+    data = {**entry_data(LOGIN), **({"confirmed_entities_policy": 1} if known else {})}
+    data["cameras"] = [data["cameras"][0]]
+    data["cameras"][0]["local"] = {"local_key": KEY, "schema": [
+        {"id": 999, "code": "basic_indicator", "mode": "rw", "property": {"type": "bool"}}]}
+    entry = MockConfigEntry(domain=DOMAIN, version=2, unique_id="account", data=data)
+    entry.add_to_hass(hass)
+    camera_id = data["cameras"][0]["camera_id"]
+    indicator = entity_registry.async_get_or_create(
+        "switch", DOMAIN, f"{camera_id}_basic_indicator", config_entry=entry)
+    changes = []
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, lambda event: changes.append(
+        event.data) if "disabled_by" in event.data.get("changes", {}) else None)
+    bridge = AsyncMock()
+    bridge.ready, bridge.auth_required, bridge.camera_status = True, False, {}
+    bridge.sources = {camera_id: {"hevc": False}}
+    bridge.source_url.side_effect = lambda cid: f"rtsp://127.0.0.1:1234/{cid}"
+    with patch.object(FFmpegManager, "async_get_version", return_value=("7.0.2", 7)), \
+         patch("custom_components.tuya_camera.MediaRuntime", return_value=bridge), \
+         patch("custom_components.tuya_camera.lan.LocalCamera.start", AsyncMock()), \
+         patch("custom_components.tuya_camera.api.TuyaCameraApi.async_prepare_local_controls"):
+        assert await async_setup_component(hass, "ffmpeg", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert bool(changes) is not known
+        for _ in range(2):
+            changes.clear()
+            local = entry.runtime_data.local_cameras[camera_id]
+            local.connected = True
+            local._apply({"dps": {"999": True}})
+            local.changed()
+            await hass.async_block_till_done()
+            assert hass.states.get(indicator.entity_id).state == "on"
+            assert entity_registry.async_get(indicator.entity_id).disabled_by is None
+            # The first load of an old entry may enable it once. Later loads never touch it.
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            known_now = [change for change in changes if change["changes"]["disabled_by"] is None]
+            assert known_now == []
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()

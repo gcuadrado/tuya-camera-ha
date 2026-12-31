@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0.post3 — No more reload loop (fork)
+
+- Stop disabling known entities each time the integration loads. They were
+  enabled again when the camera reported, which made Home Assistant reload the
+  integration every 30 seconds until the next restart.
+
 ## 0.6.0.post2 — Local video after a missed search (fork)
 
 - Switch to local video as soon as an always-on camera is found on the network.

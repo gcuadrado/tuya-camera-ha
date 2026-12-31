@@ -80,6 +80,9 @@ def restored_temperature_value(state, extra_data, native_unit: str | None, facto
 async def async_setup_confirmed_entities(hass, entry, async_add_entities, platform, entities) -> None:
     """Discover reported functions and retire old schema-only entities safely."""
     registry = er.async_get(hass)
+    # Once only. Reports arrive after setup, and Home Assistant reloads the entry
+    # when an entity is enabled again: retiring on every setup reloads forever.
+    retire = not entry.data.get("confirmed_entities_policy")
     pending = []
     for entity in entities:
         entity_id = registry.async_get_entity_id(platform, DOMAIN, entity.unique_id)
@@ -87,7 +90,8 @@ async def async_setup_confirmed_entities(hass, entry, async_add_entities, platfo
         if registered:
             entity.hass, entity.entity_id = hass, registered.entity_id
             await entity.async_restore_observation()
-        if entity.code not in entity.local.values and registered and registered.disabled_by is None:
+        if (retire and entity.code not in entity.local.values
+                and registered and registered.disabled_by is None):
             registry.async_update_entity(registered.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
         pending.append(entity)
 
