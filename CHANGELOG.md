@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Video intercoms (fork)
+## 0.6.0.post1 — Video intercoms (fork)
 
 - Start video on intercoms that ignore the usual commands and skip their first
   black pictures in snapshots.
