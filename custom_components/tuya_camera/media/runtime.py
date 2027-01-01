@@ -242,7 +242,17 @@ class MediaRuntime:
                         await asyncio.wait_for(wake.first_video.wait(), 20)
                         signaling = await self.ensure_signaling(cid)
                     session = self._lan_session(camera, packet, signaling)
-                    await session.start()
+                    try:
+                        await session.start()
+                    except OSError:
+                        # The shared connection can drop just after a viewer left. Renew it once.
+                        if not signaling.failed.is_set():
+                            raise
+                        await session.close()
+                        await self._invalidate_signaling(cid, signaling)
+                        signaling = await self.ensure_signaling(cid)
+                        session = self._lan_session(camera, packet, signaling)
+                        await session.start()
                 elif lan and cid in self.command_signalings:
                     signaling = self.command_signalings[cid]
                     session = self._lan_session(camera, packet, signaling)

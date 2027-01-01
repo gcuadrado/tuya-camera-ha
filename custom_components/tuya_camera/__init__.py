@@ -25,7 +25,7 @@ from .media.lan import SUPPORTED_LAN_VERSIONS
 from .media.runtime import MediaRuntime
 from .transcoder import FfmpegRelay
 
-VERSION = "0.6.0.post5"
+VERSION = "0.6.0.post6"
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.CAMERA, Platform.SWITCH, Platform.SELECT, Platform.NUMBER,
              Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.EVENT]

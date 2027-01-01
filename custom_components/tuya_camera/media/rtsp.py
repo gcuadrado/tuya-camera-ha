@@ -543,7 +543,9 @@ class RtspConnection:
                                        talk=self.direct and headers.get("require") == BACKCHANNEL)
         elif method == "SETUP" and self.source and self.sources.get(base_path) is self.source:
             return await self.setup(seq, path, headers)
-        elif method == "PLAY" and self.source and self.channels and self.sender is None:
+        elif (method == "PLAY" and self.source and self.sender is None
+              and (self.channels or self.talk_channel is not None)):
+            # A microphone can join a running video with a connection of its own.
             await self.response(seq, headers={"Range": "npt=0.000-"})
             if self._play_timer:
                 self._play_timer.cancel()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0.post6 — Talking from the phone app (fork)
+
+- Let the microphone of the Home Assistant app join a running video through a
+  connection of its own. It was refused, so the video was cut and reconnected
+  and talking often failed.
+- Renew the shared local connection once when it drops while a video starts.
+
 ## 0.6.0.post5 — Clearer sound in both directions (fork)
 
 - Make the voice sent to a video intercom louder: 12 dB by default, adjustable

@@ -155,6 +155,28 @@ async def test_voice_reaches_the_speaker_and_it_closes(monkeypatch, socket_enabl
     assert .5 < first[-1][0] - first[0][0] < 1.6    # real time, not a burst
 
 
+async def test_microphone_joins_a_running_video_without_interrupting_it(monkeypatch, socket_enabled):
+    """The phone app keeps its video and sends the microphone over a second connection."""
+    camera = Intercom()
+
+    async def act(viewer, session):
+        await viewer.play(talk_track=False)
+        mic = Client()
+        await mic.open(int(viewer.url.rsplit(":", 1)[1].split("/")[0]), "/x")
+        await mic.ask("SETUP", f"{mic.url}/talk", {"Transport": "RTP/AVP/TCP;unicast;interleaved=0-1"})
+        await mic.ask("PLAY", mic.url)
+        assert mic.status == 200
+        await mic.say(.6, channel=0)
+        assert camera.speaker == [(0, 7)] and camera.heard
+        mic.writer.close()
+        await asyncio.sleep(1)
+        assert camera.speaker[-1] == (1, 0)
+        await viewer.ask("GET_PARAMETER", viewer.url)   # the video goes on in the same session
+        assert viewer.status == 200 and not session.failed.is_set()
+
+    await scene(monkeypatch, camera, act)
+
+
 async def test_pcm_devices_get_16k(monkeypatch, socket_enabled):
     camera = Intercom(codec=0x81, rate=3)
 
