@@ -10,11 +10,9 @@ from .process import stop_process
 MAX_CLIENTS = 16
 WRITE_TIMEOUT = 5
 OUTPUT_PIPE = "pipe:1"
-
-
-# Some intercoms start with black pictures; take the first one that shows something.
-NOT_BLACK = ("blackframe=amount=0:threshold=20,"
-             "metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less")
+# Some intercoms open with black pictures; look past them for a moment.
+DARK_WINDOW = 3
+NOT_BLACK = "signalstats,metadata=mode=select:key=lavfi.signalstats.YHIGH:value=20:function=greater"
 
 
 class FfmpegRelay:
@@ -88,29 +86,40 @@ class FfmpegRelay:
 
     async def _snapshot(self) -> bytes | None:
         async with self._snapshot_lock:
-            # Limit probing and frame buffering when wake-up consumes most of HA's deadline.
-            probe = (("-analyzeduration", "1", "-probesize", "32", "-threads", "1")
-                     if self.fast_snapshot else ("-analyzeduration", "1000000", "-probesize", "512000"))
-            process = await asyncio.create_subprocess_exec(
-                self.binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp",
-                "-timeout", "35000000", "-allowed_media_types", "video", "-fpsprobesize", "0",
-                *probe, "-user_agent", "TuyaCameraSnapshot", "-i", self.source(), "-t", "10", "-vf", NOT_BLACK,
-                "-frames:v", "1", "-f", "image2pipe",
-                "-c:v", "mjpeg", OUTPUT_PIPE, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
-            )
-            self._processes.add(process)
             self.activity(True)
             try:
                 async with asyncio.timeout(40):
-                    content, _ = await process.communicate()
-                if process.returncode == 0 and content.startswith(b"\xff\xd8"):
-                    return content
-                return None
+                    if not self.fast_snapshot:
+                        image = await self._capture(("-t", str(DARK_WINDOW)), ("-vf", NOT_BLACK))
+                        if image:
+                            return image
+                    # Nothing but dark pictures is a valid scene too. Battery cameras
+                    # come straight here: waking up uses most of HA's deadline.
+                    return await self._capture()
             finally:
-                await stop_process(process)
-                self._processes.discard(process)
                 self.activity(False)
+
+    async def _capture(self, window: tuple[str, ...] = (), select: tuple[str, ...] = ()) -> bytes | None:
+        # Limit probing and frame buffering when wake-up consumes most of HA's deadline.
+        probe = (("-analyzeduration", "1", "-probesize", "32", "-threads", "1")
+                 if self.fast_snapshot else ("-analyzeduration", "1000000", "-probesize", "512000"))
+        process = await asyncio.create_subprocess_exec(
+            self.binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp",
+            "-timeout", "35000000", "-allowed_media_types", "video", "-fpsprobesize", "0",
+            *probe, *window, "-user_agent", "TuyaCameraSnapshot", "-i", self.source(), *select,
+            "-frames:v", "1", "-f", "image2pipe",
+            "-c:v", "mjpeg", OUTPUT_PIPE, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+        )
+        self._processes.add(process)
+        try:
+            content, _ = await process.communicate()
+            if process.returncode == 0 and content.startswith(b"\xff\xd8"):
+                return content
+            return None
+        finally:
+            await stop_process(process)
+            self._processes.discard(process)
 
     async def control_session(self, ready: Callable[[], None]) -> None:
         """Hold a bounded, video-only source while LAN commands are in flight."""

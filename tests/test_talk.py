@@ -1,5 +1,7 @@
 """Talk-back: Home Assistant's RTSP backchannel to a synthetic intercom's speaker."""
 import asyncio
+import audioop
+import math
 import struct
 import time
 
@@ -148,7 +150,8 @@ async def test_voice_reaches_the_speaker_and_it_closes(monkeypatch, socket_enabl
     first = [x for x in camera.heard if x[1][1] == 7]
     assert len(first) >= 20
     assert first[0][1][:6] == (talk.MAGIC, 7, 0x85, 0, 1, 0) and first[0][1][7] == 320
-    assert set(b"".join(x[2] for x in first)) == {0x55}
+    assert set(b"".join(x[2] for x in first)) == {talk.gain_table(talk.DEFAULT_GAIN)[0x55]}
+    assert session.trace["talk"]["peak_out"] > session.trace["talk"]["peak_in"]
     assert .5 < first[-1][0] - first[0][0] < 1.6    # real time, not a burst
 
 
@@ -202,3 +205,33 @@ def test_rtp_payload():
     assert rtp_payload(head + b"ab", 0) == b"ab"
     assert rtp_payload(head + b"ab", 8) is None and rtp_payload(b"\x80", 0) is None and rtp_payload(head, 0) is None
     assert rtp_payload(bytes([0xB0]) + head[1:] + b"\xbe\xde\x00\x01" + b"1234" + b"ab" + b"\x00\x02", 0) == b"ab"
+
+
+def voice(level, seconds=.5):
+    """A tone at this share of full scale, as mu-law."""
+    return audioop.lin2ulaw(b"".join(struct.pack("<h", round(
+        level * talk.FULL_SCALE * math.sin(2 * math.pi * 440 * n / 8000))) for n in range(int(8000 * seconds))), 2)
+
+
+def loudness(ulaw):
+    return 20 * math.log10(audioop.rms(audioop.ulaw2lin(ulaw, 2), 2) / talk.FULL_SCALE)
+
+
+@pytest.mark.parametrize("gain", [0, 6, 12, 24])
+def test_gain_lifts_quiet_voice_and_rounds_off_loud_voice(gain):
+    table = talk.gain_table(gain)
+    quiet = voice(.03)
+    assert loudness(quiet.translate(table)) - loudness(quiet) == pytest.approx(gain, abs=.7)
+    samples = struct.unpack("<256h", audioop.ulaw2lin(bytes(range(256)).translate(table), 2))
+    before = struct.unpack("<256h", audioop.ulaw2lin(bytes(range(256)), 2))
+    ordered = [after for _, after in sorted(zip(before, samples, strict=True))]
+    assert ordered == sorted(ordered)                      # never folds or changes sign
+    assert max(samples) <= talk.FULL_SCALE and min(samples) >= -talk.FULL_SCALE
+    assert set(voice(0).translate(table)) <= {0xFF, 0x7F}  # silence stays silent
+
+
+def test_gain_is_kept_per_camera_and_within_limits(monkeypatch):
+    monkeypatch.setattr(talk, "_gains", {})
+    talk.set_gain("a", 99)
+    talk.set_gain("b", -5)
+    assert talk._gains == {"a": talk.MAX_GAIN, "b": 0.0}

@@ -1,10 +1,10 @@
 """Numeric camera controls with schema-derived limits, scale and step."""
 from homeassistant.components.number import NumberDeviceClass, NumberMode, RestoreNumber
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfSoundPressure, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 
-from .const import CONF_CAMERAS
+from .const import CONF_CAMERAS, DOMAIN
 from .entity import (
     NUMBERS,
     LocalEntity,
@@ -12,15 +12,54 @@ from .entity import (
     restored_temperature_value,
     supported,
 )
+from .media.talk import DEFAULT_GAIN, MAX_GAIN, set_gain
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([
+        MicrophoneGain(entry, camera) for camera in entry.data[CONF_CAMERAS]
+        if "accessory_lock" in entry.runtime_data.local_cameras[camera["camera_id"]].schema
+    ])
     await async_setup_confirmed_entities(hass, entry, async_add_entities, "number", [
         CameraNumber(entry, camera, code, name)
         for camera in entry.data[CONF_CAMERAS]
         for code, name in NUMBERS.items()
         if supported(entry.runtime_data.local_cameras[camera["camera_id"]], code, "value", writable=True)
     ])
+
+
+class MicrophoneGain(RestoreNumber):
+    """How much louder Home Assistant makes the voice sent to a video intercom."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:microphone-plus"
+    _attr_translation_key = "microphone_gain"
+    _attr_native_min_value = 0
+    _attr_native_max_value = MAX_GAIN
+    _attr_native_step = 3
+    _attr_native_unit_of_measurement = UnitOfSoundPressure.DECIBEL
+
+    def __init__(self, entry, camera) -> None:
+        self._camera_id = camera["camera_id"]
+        self._attr_name = "Microphone gain"
+        self._attr_unique_id = f"{self._camera_id}_microphone_gain"
+        self._attr_device_info = {"identifiers": {(DOMAIN, self._camera_id)}}
+        self._attr_native_value = DEFAULT_GAIN
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_number_data()
+        if last is not None and last.native_value is not None:
+            self._attr_native_value = last.native_value
+        set_gain(self._camera_id, self._attr_native_value)
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._attr_native_value = value
+        set_gain(self._camera_id, value)
+        self.async_write_ha_state()
 
 
 class CameraNumber(LocalEntity, RestoreNumber):

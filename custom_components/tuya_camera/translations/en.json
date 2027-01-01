@@ -200,6 +200,9 @@
       }
     },
     "number": {
+      "microphone_gain": {
+        "name": "Microphone gain"
+      },
       "basic_device_volume": {
         "name": "Volume"
       },

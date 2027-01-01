@@ -18,6 +18,7 @@ from custom_components.tuya_camera import (
 )
 from custom_components.tuya_camera.config_flow import entry_data
 from custom_components.tuya_camera.const import DOMAIN
+from custom_components.tuya_camera.media import talk
 
 from .test_config_flow import LOGIN
 from .test_lan import BATTERY_CAMERA, KEY, SCHEMA
@@ -860,5 +861,38 @@ async def test_late_reports_do_not_toggle_known_entities(hass, socket_enabled, e
             await hass.async_block_till_done()
             known_now = [change for change in changes if change["changes"]["disabled_by"] is None]
             assert known_now == []
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_microphone_gain_is_adjustable_and_survives_a_reload(hass, socket_enabled, entity_registry):
+    data = {**entry_data(LOGIN), "confirmed_entities_policy": 1}
+    intercom, other = data["cameras"][:2]
+    intercom["local"] = {"local_key": KEY, "schema": [
+        {"id": 148, "code": "accessory_lock", "mode": "rw", "property": {"type": "bool"}}]}
+    entry = MockConfigEntry(domain=DOMAIN, version=2, unique_id="account", data=data)
+    entry.add_to_hass(hass)
+    bridge = AsyncMock()
+    bridge.ready, bridge.auth_required, bridge.camera_status = True, False, {}
+    bridge.sources = {item["camera_id"]: {"hevc": False} for item in data["cameras"]}
+    bridge.source_url.side_effect = lambda cid: f"rtsp://127.0.0.1:1234/{cid}"
+    with patch.object(FFmpegManager, "async_get_version", return_value=("7.0.2", 7)), \
+         patch("custom_components.tuya_camera.MediaRuntime", return_value=bridge), \
+         patch("custom_components.tuya_camera.lan.LocalCamera.start", AsyncMock()), \
+         patch("custom_components.tuya_camera.api.TuyaCameraApi.async_prepare_local_controls"), \
+         patch.dict(talk._gains, clear=True):
+        assert await async_setup_component(hass, "ffmpeg", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        gain = entity_registry.async_get_entity_id("number", DOMAIN, f"{intercom['camera_id']}_microphone_gain")
+        assert not entity_registry.async_get_entity_id("number", DOMAIN, f"{other['camera_id']}_microphone_gain")
+        assert float(hass.states.get(gain).state) == talk.DEFAULT_GAIN
+        await hass.services.async_call("number", "set_value", {"entity_id": gain, "value": 18}, blocking=True)
+        assert talk._gains[intercom["camera_id"]] == 18
+        talk._gains.clear()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert float(hass.states.get(gain).state) == 18
+        assert talk._gains[intercom["camera_id"]] == 18
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

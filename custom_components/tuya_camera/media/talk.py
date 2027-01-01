@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import audioop
 import logging
+import math
 import struct
 import time
 from contextlib import suppress
+from functools import lru_cache
 
 from .crypto import seal
 from .pace import TALK_SECONDS, mark_call
@@ -26,6 +28,30 @@ QUEUE_CHUNKS = 12  # Half a second of 8 kHz mu-law; drop rather than add delay.
 REPLY_TIMEOUT = 8
 IDLE_TIMEOUT = 2.0
 RETRY_PAUSE = 10.0
+DEFAULT_GAIN, MAX_GAIN = 12.0, 24.0  # Decibels.
+FULL_SCALE = 32124  # The loudest mu-law sample.
+KNEE = 0.6  # Above this share of full scale the voice is rounded off, never cut.
+
+_gains: dict[str, float] = {}
+
+
+def set_gain(camera_id: str, decibels: float) -> None:
+    """Applies at once, also in the middle of a talk."""
+    _gains[camera_id] = min(MAX_GAIN, max(0.0, decibels))
+
+
+@lru_cache(maxsize=32)
+def gain_table(decibels: float) -> bytes:
+    """Map each mu-law byte to its louder one: no state, no delay and hardly any work."""
+    if not decibels:
+        return bytes(range(256))
+    factor, louder = 10 ** (decibels / 20), []
+    for sample in struct.unpack("<256h", audioop.ulaw2lin(bytes(range(256)), 2)):
+        level = abs(sample) / FULL_SCALE * factor
+        if level > KNEE:
+            level = KNEE + (1 - KNEE) * math.tanh((level - KNEE) / (1 - KNEE))
+        louder.append(round(math.copysign(level * FULL_SCALE, sample)))
+    return audioop.lin2ulaw(struct.pack("<256h", *louder), 2)
 
 
 def command(request: int, cmd: int, payload: bytes) -> bytes:
@@ -57,7 +83,8 @@ class Talker:
         self.audio: tuple[int, int, int, int] | None = None
         self.version = (0, 0)
         self.media_conv: int | None = None
-        self.stats = {"state": "idle", "sent": 0, "dropped": 0, "result": None}
+        self.stats = {"state": "idle", "sent": 0, "dropped": 0, "result": None,
+                      "gain": None, "peak_in": None, "peak_out": None}
         self._request = 6
         self._replies: asyncio.Queue = asyncio.Queue(4)
         self._chunks: asyncio.Queue = asyncio.Queue(QUEUE_CHUNKS)
@@ -103,13 +130,25 @@ class Talker:
             while not self._chunks.empty():
                 self._chunks.get_nowait()
             self._task = asyncio.create_task(self._run())
-        self._pending += self._encode(ulaw)
+        gain = _gains.get(self.session.camera["camera_id"], DEFAULT_GAIN)
+        louder = ulaw.translate(gain_table(gain))
+        self.stats["gain"] = gain
+        self._note_peak("peak_in", ulaw)
+        self._note_peak("peak_out", louder)
+        self._pending += self._encode(louder)
         while len(self._pending) >= CHUNK:
             chunk, self._pending = self._pending[:CHUNK], self._pending[CHUNK:]
             if self._chunks.full():
                 self._chunks.get_nowait()
                 self.stats["dropped"] += 1
             self._chunks.put_nowait(chunk)
+
+    def _note_peak(self, name: str, ulaw: bytes) -> None:
+        """Loudest moment of the session in dBFS, to tell a quiet phone from a quiet speaker."""
+        if peak := audioop.max(audioop.ulaw2lin(ulaw, 2), 2):
+            level = round(20 * math.log10(peak / FULL_SCALE), 1)
+            if self.stats[name] is None or level > self.stats[name]:
+                self.stats[name] = level
 
     def _encode(self, ulaw: bytes) -> bytes:
         if SAMPLE_RATES[self.audio[1]] == 8000:
