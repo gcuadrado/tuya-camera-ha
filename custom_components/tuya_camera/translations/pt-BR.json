@@ -98,6 +98,9 @@
       "voice_enhancement": {
         "name": "Realce de voz"
       },
+      "color_view": {
+        "name": "Imagem em cores"
+      },
       "basic_indicator": {
         "name": "LED indicador"
       },

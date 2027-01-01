@@ -1,6 +1,6 @@
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from homeassistant.components.ffmpeg import FFmpegManager
@@ -874,6 +874,7 @@ async def test_sound_controls_apply_and_survive_a_reload(hass, socket_enabled, e
     entry.add_to_hass(hass)
     bridge = AsyncMock()
     bridge.ready, bridge.auth_required, bridge.camera_status = True, False, {}
+    bridge.color_view = Mock(return_value=False)
     bridge.sources = {item["camera_id"]: {"hevc": False} for item in data["cameras"]}
     bridge.source_url.side_effect = lambda cid: f"rtsp://127.0.0.1:1234/{cid}"
     with patch.object(FFmpegManager, "async_get_version", return_value=("7.0.2", 7)), \
@@ -889,6 +890,12 @@ async def test_sound_controls_apply_and_survive_a_reload(hass, socket_enabled, e
         assert float(hass.states.get(gain).state) == talk.DEFAULT_GAIN
         await hass.services.async_call("number", "set_value", {"entity_id": gain, "value": 18}, blocking=True)
         assert talk._gains[intercom["camera_id"]] == 18
+        color = entity_registry.async_get_entity_id("switch", DOMAIN, f"{intercom['camera_id']}_color_view")
+        assert hass.states.get(color).state == "off"
+        bridge.color_view = Mock(return_value=True)
+        await hass.services.async_call("switch", "turn_on", {"entity_id": color}, blocking=True)
+        bridge.set_color_view.assert_awaited_once_with(intercom["camera_id"], True)
+        assert hass.states.get(color).state == "on"
         voice = entity_registry.async_get_entity_id("switch", DOMAIN, f"{intercom['camera_id']}_voice_enhancement")
         assert not entity_registry.async_get_entity_id("switch", DOMAIN, f"{other['camera_id']}_voice_enhancement")
         assert hass.states.get(voice).state == "on"

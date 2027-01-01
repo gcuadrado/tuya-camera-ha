@@ -75,6 +75,9 @@ def outcome(version: tuple[int, int], result: int) -> bool | None:
     return result in (1, 4)
 
 
+SILENCE = b"\xff" * 160
+
+
 class Talker:
     """One speaker lease per session: opened by the first audio, closed when it stops."""
 
@@ -94,6 +97,7 @@ class Talker:
         self._retry_at = 0.0
         self._task: asyncio.Task | None = None
         self._opened = False
+        self.answered = False  # The speaker opened in this session; intercoms then film in color.
 
     @property
     def supported(self) -> bool:
@@ -118,13 +122,22 @@ class Talker:
         elif cmd == CMD_SPEAKER and size >= 8 and not self._replies.full():
             self._replies.put_nowait((request, struct.unpack_from("<I", payload, 4)[0]))
 
-    def write(self, ulaw: bytes) -> None:
+    async def answer(self) -> bool:
+        """Open the speaker for a moment without a sound. Intercoms leave night vision then."""
+        until = time.monotonic() + REPLY_TIMEOUT + .5
+        while not self.answered and time.monotonic() < until and not self.session.failed.is_set():
+            self.write(SILENCE, call=False)
+            await asyncio.sleep(.02)
+        return self.answered
+
+    def write(self, ulaw: bytes, *, call: bool = True) -> None:
         """Take 8 kHz mono mu-law. Never blocks; late audio is dropped."""
         now = time.monotonic()
         if not self.supported or self.media_conv is None or self.session.failed.is_set() or now < self._retry_at:
             return
         self._last_audio = now
-        mark_call(self.session.camera["camera_id"], TALK_SECONDS)
+        if call:
+            mark_call(self.session.camera["camera_id"], TALK_SECONDS)
         if self._task is None or self._task.done():
             self._pending, self._rate_state = b"", None
             while not self._chunks.empty():
@@ -188,7 +201,7 @@ class Talker:
                 self._retry_at = time.monotonic() + RETRY_PAUSE
                 _LOGGER.warning("The device did not open its speaker (answer %s)", self.stats["result"])
                 return
-            self.stats["state"] = "talking"
+            self.stats["state"], self.answered = "talking", True
             rate = SAMPLE_RATES[self.audio[1]]
             codec = CODEC_G711U if rate == 8000 else CODEC_PCM
             audio = (codec, *self.audio[1:])

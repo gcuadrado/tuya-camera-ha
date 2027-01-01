@@ -181,6 +181,19 @@ class MediaSource:
                 alive.cancel()
                 await asyncio.gather(alive, return_exceptions=True)
 
+    async def restart(self) -> bool:
+        """Start the camera session again under the same viewers."""
+        old = self.session
+        if getattr(old, "seamless", False) is not True or self.monitor is None:
+            return False
+        self._replaced.clear()  # Asked for, so it does not count as a failure.
+        old.failed.set()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(REPLACE_TIMEOUT):
+                while self.session is old:
+                    await asyncio.sleep(.05)
+        return self.session is not old and self.session is not None
+
     async def _stay_alive(self) -> None:
         while True:
             await asyncio.sleep(.5)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0.post7 — Color instead of night vision (fork)
+
+- Add a "Color view" switch for video intercoms. They leave night vision when
+  their speaker opens, so turning it on opens the speaker for a moment without
+  a sound. Turning it off starts the camera session again under the same video.
+  It lasts until the video closes.
+
 ## 0.6.0.post6 — Talking from the phone app (fork)
 
 - Let the microphone of the Home Assistant app join a running video through a

@@ -118,6 +118,23 @@ class MediaRuntime:
             async with asyncio.timeout(SNAPSHOT_TELEMETRY_TIMEOUT):
                 await session.signaling.battery_received.wait()
 
+    def color_view(self, camera_id: str) -> bool:
+        """Whether an intercom was taken out of night vision in the running session."""
+        source = self.media.get(camera_id)
+        return bool(source and source.talker and source.talker.answered)
+
+    async def set_color_view(self, camera_id: str, enabled: bool) -> None:
+        """Opening the speaker turns night vision off; only a new session brings it back."""
+        source = self.media.get(camera_id)
+        if source is None or source.talker is None:
+            if enabled:
+                raise MediaError("Open the video first")
+            return
+        if enabled == source.talker.answered:
+            return
+        if not await (source.talker.answer() if enabled else source.restart()):
+            raise MediaError("The camera did not change its picture")
+
     async def ensure_signaling(self, camera_id: str) -> LanSignaling:
         """Keep one shared TCP 6668 connection for always-on LAN cameras."""
         camera = self.persistent_cameras[camera_id]

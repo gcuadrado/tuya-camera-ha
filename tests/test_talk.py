@@ -4,12 +4,15 @@ import audioop
 import math
 import struct
 import time
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from custom_components.tuya_camera.media import lan, talk
+from custom_components.tuya_camera.media import lan, pace, talk
+from custom_components.tuya_camera.media.cloud import MediaError
 from custom_components.tuya_camera.media.crypto import open_record
 from custom_components.tuya_camera.media.rtsp import BACKCHANNEL, MediaSource, RtspServer, rtp_payload
+from custom_components.tuya_camera.media.runtime import MediaRuntime
 from tests.test_video_start import KEY, Camera
 
 
@@ -119,6 +122,7 @@ async def scene(monkeypatch, camera, act, require=True, direct=True):
     client = Client()
     try:
         await client.open(rtsp.port, "/x", require)
+        sessions[0].test_source = source
         await act(client, sessions[0])
         client.writer.close()
         await asyncio.sleep(.5)
@@ -175,6 +179,39 @@ async def test_microphone_joins_a_running_video_without_interrupting_it(monkeypa
         assert viewer.status == 200 and not session.failed.is_set()
 
     await scene(monkeypatch, camera, act)
+
+
+async def test_color_view_opens_the_speaker_silently_and_night_view_restarts(monkeypatch, socket_enabled):
+    """Opening the speaker is what takes the real intercom out of night vision."""
+    camera = Intercom()
+    runtime = MediaRuntime(None, {"cameras": [], "uid": "uid"}, lambda: None, lambda: None)
+    monkeypatch.setattr(pace, "_calls", {})
+
+    async def act(viewer, session):
+        source = session.test_source
+        runtime.media["cam"] = source
+        await viewer.play(talk_track=False)
+        session.seamless = True  # As for every intercom, which has a smoother.
+        assert not runtime.color_view("cam")
+        await runtime.set_color_view("cam", False)
+        assert source.session is session
+        await runtime.set_color_view("cam", True)
+        assert runtime.color_view("cam") and camera.speaker[0][0] == 0
+        assert not pace.in_call("cam")
+        await asyncio.sleep(1)
+        assert camera.speaker[-1] == (1, 0)
+        assert set(b"".join(x[2] for x in camera.heard)) <= {0xFF, 0x7F}
+        source.factory = AsyncMock(return_value=Mock(seamless=True, failed=asyncio.Event(), close=AsyncMock(),
+                                                     talker=Mock(supported=True, answered=False)))
+        await runtime.set_color_view("cam", False)
+        assert source.session is not session and not runtime.color_view("cam")
+        await viewer.ask("GET_PARAMETER", viewer.url)  # the same viewer stays connected
+        assert viewer.status == 200 and source.consumers
+
+    await scene(monkeypatch, camera, act)
+    runtime.media.clear()
+    with pytest.raises(MediaError):
+        await runtime.set_color_view("cam", True)
 
 
 async def test_pcm_devices_get_16k(monkeypatch, socket_enabled):

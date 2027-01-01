@@ -98,6 +98,9 @@
       "voice_enhancement": {
         "name": "Voice enhancement"
       },
+      "color_view": {
+        "name": "Color view"
+      },
       "basic_indicator": {
         "name": "Indicator light"
       },
