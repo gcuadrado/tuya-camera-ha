@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from custom_components.tuya_camera.media import lan, pace, talk
+from custom_components.tuya_camera.media import lan, pace, rtsp, talk
 from custom_components.tuya_camera.media.cloud import MediaError
 from custom_components.tuya_camera.media.crypto import open_record
 from custom_components.tuya_camera.media.rtsp import BACKCHANNEL, MediaSource, RtspServer, rtp_payload
@@ -117,17 +117,17 @@ async def scene(monkeypatch, camera, act, require=True, direct=True):
         return session
 
     source = MediaSource(factory, lambda: None)
-    rtsp = RtspServer({"/x": source}, direct=direct)
-    await rtsp.start()
+    relay = RtspServer({"/x": source}, direct=direct)
+    await relay.start()
     client = Client()
     try:
-        await client.open(rtsp.port, "/x", require)
+        await client.open(relay.port, "/x", require)
         sessions[0].test_source = source
         await act(client, sessions[0])
         client.writer.close()
         await asyncio.sleep(.5)
     finally:
-        await rtsp.stop()
+        await relay.stop()
         await source.stop()
         udp.close()
         server.close()
@@ -204,7 +204,9 @@ async def test_color_view_opens_the_speaker_silently_and_night_view_restarts(mon
         assert set(b"".join(x[2] for x in camera.heard)) <= {0xFF, 0x7F}
         source.factory = AsyncMock(return_value=Mock(seamless=True, failed=asyncio.Event(), close=AsyncMock(),
                                                      talker=Mock(supported=True, answered=False)))
+        before = time.monotonic()
         await runtime.set_color_view("cam", False)
+        assert time.monotonic() - before >= rtsp.RESTART_PAUSE  # sooner, the intercom stays in color
         assert source.session is not session and not runtime.color_view("cam")
         await viewer.ask("GET_PARAMETER", viewer.url)  # the same viewer stays connected
         assert viewer.status == 200 and source.consumers

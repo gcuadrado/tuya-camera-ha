@@ -1,5 +1,6 @@
 """Integration-owned media lifecycle and private RTSP boundary."""
 import asyncio
+from contextlib import suppress
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -524,7 +525,8 @@ async def test_direct_handshake_is_bounded_across_options(socket_enabled, monkey
             assert await runtime.direct_url("a") == url
     finally:
         writer.close()
-        await writer.wait_closed()
+        with suppress(OSError):  # The server may close while the last request travels.
+            await writer.wait_closed()
         await runtime.stop()
 
 

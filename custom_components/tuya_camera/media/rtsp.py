@@ -28,6 +28,8 @@ REQUEST_TIMEOUT = 65
 WRITE_TIMEOUT = 5
 KEEPALIVE = 1.5  # Players give up after 5 silent seconds.
 REPLACE_TRIES, REPLACE_TIMEOUT, REPLACE_PAUSE = 3, 12, 1.0
+# Intercoms return to night vision only after about four seconds without a session.
+RESTART_PAUSE = 4.5
 MAX_REPLACED_PER_MINUTE = 6
 BACKCHANNEL = "www.onvif.org/ver20/backchannel"
 
@@ -96,6 +98,7 @@ class MediaSource:
         self.audio_shift = 0
         self._shift_audio_from: float | None = None
         self._replaced: list[float] = []
+        self._restart_pause = 0.0
 
     async def acquire(self, *, direct: bool = False) -> asyncio.Queue:
         async with self.lock:
@@ -164,6 +167,8 @@ class MediaSource:
             alive = asyncio.create_task(self._stay_alive())
             try:
                 await old.close()
+                pause, self._restart_pause = self._restart_pause, 0.0
+                await asyncio.sleep(pause)
                 for attempt in range(REPLACE_TRIES):
                     if attempt:
                         await asyncio.sleep(REPLACE_PAUSE)
@@ -187,9 +192,10 @@ class MediaSource:
         if getattr(old, "seamless", False) is not True or self.monitor is None:
             return False
         self._replaced.clear()  # Asked for, so it does not count as a failure.
+        self._restart_pause = RESTART_PAUSE
         old.failed.set()
         with suppress(TimeoutError):
-            async with asyncio.timeout(REPLACE_TIMEOUT):
+            async with asyncio.timeout(REPLACE_TIMEOUT + RESTART_PAUSE):
                 while self.session is old:
                     await asyncio.sleep(.05)
         return self.session is not old and self.session is not None

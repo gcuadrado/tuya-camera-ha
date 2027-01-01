@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0.post8 — Back to night vision (fork)
+
+- Turning "Color view" off now waits 4.5 seconds before the camera session
+  starts again. Intercoms stay in color when it starts sooner.
+
 ## 0.6.0.post7 — Color instead of night vision (fork)
 
 - Add a "Color view" switch for video intercoms. They leave night vision when
