@@ -53,7 +53,7 @@ class Smoother:
         self.last_in: float | None = None
         self.clock: float | None = None
         self.arrivals: deque[float] = deque(maxlen=HISTORY)
-        self.new_picture = True
+        self.new_picture, self.closed = True, False
         self.due = {"video": 0.0, "audio": 0.0}
         self.last_late = self.last_shrink = time.monotonic()
         self.waiting: dict[str, deque] = {"video": deque(), "audio": deque()}
@@ -61,6 +61,8 @@ class Smoother:
         self.stats = {"pictures": 0, "late": 0, "resyncs": 0, "fps": 0.0, "delay": delay, "max_wait": 0.0, "mode": "camera"}
 
     def __call__(self, kind: str, payload: bytes, timestamp: int, marker: bool) -> None:
+        if self.closed:
+            return  # Still arriving while the session says goodbye; nobody is watching any more.
         now = time.monotonic()
         if (live := self.live()) != self.is_live:
             self._switch(live, now)
@@ -170,6 +172,7 @@ class Smoother:
             self._schedule(kind)
 
     def close(self) -> None:
+        self.closed = True
         for timer in self.timers.values():
             timer.cancel()
         self.timers.clear()

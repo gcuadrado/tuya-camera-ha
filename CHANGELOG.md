@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0.post4 — Correct status after closing the video (fork)
+
+- Ignore pictures that arrive while a session is closing. They came out of the
+  smoother half a second later and left the camera marked as streaming although
+  its connection was already closed.
+
 ## 0.6.0.post3 — No more reload loop (fork)
 
 - Stop disabling known entities each time the integration loads. They were

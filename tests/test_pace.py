@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.tuya_camera.media import lan, pace
 from custom_components.tuya_camera.media.pace import Smoother
+from custom_components.tuya_camera.media.rtsp import MediaSource
 
 
 async def play(smoother, seconds, period=0.04, stall=0.2, every=0.5, pieces=6, cuts=(), cut=0.9):
@@ -65,6 +66,35 @@ def test_real_interruption_restarts_the_clock_and_close_stops():
         smoother.close()
         await asyncio.sleep(0.1)
         assert len(out) == 3 and not smoother.timers
+    asyncio.run(run())
+
+
+def test_pictures_arriving_during_goodbye_do_not_look_like_a_new_stream():
+    """The camera keeps sending until it gets the disconnect message."""
+    async def run():
+        states = []
+
+        class Session:
+            def __init__(self, packet):
+                self.failed, self.smoother = asyncio.Event(), Smoother(packet, delay=0.05)
+
+            async def close(self):
+                self.smoother.close()
+                self.smoother("video", b"\x61late", 0, True)
+                await asyncio.sleep(0)
+
+        async def factory(packet):
+            session = Session(packet)
+            session.smoother("video", b"\x61first", 0, True)
+            return session
+
+        source = MediaSource(factory, lambda: states.append("video"), lambda _: states.append("standby"))
+        queue = await source.acquire()
+        await asyncio.sleep(0.1)
+        await source.release(queue)
+        await asyncio.sleep(0.15)
+        assert states == ["video", "standby"]
+        assert not source.video_seen
     asyncio.run(run())
 
 
