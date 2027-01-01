@@ -31,6 +31,7 @@ from .crypto import (
     unpack_signal,
     unpack_signal_bytes,
 )
+from .enhance import Enhancer
 from .kcp import KCP
 from .pace import Smoother, in_call
 from .talk import Talker
@@ -379,9 +380,11 @@ class LanSession(asyncio.DatagramProtocol):
         self.talker = Talker(self)
         self.trace["talk"] = self.talker.stats
         # Only video intercoms (the ones with a door relay) are known to need this.
-        self.smoother = None
+        self.smoother = self.enhancer = None
         if any(dp.get("code") == "accessory_lock" for dp in self.local.get("schema", [])):
             self.packet = self.smoother = Smoother(packet, live=lambda: in_call(camera["camera_id"]))
+            self.enhancer = Enhancer(camera.get("camera_id", ""))
+            self.trace["sound"] = self.enhancer.stats
             self.trace["pace"], self.trace["stalls"] = self.smoother.stats, self.smoother.stalls
         self.seamless = self.smoother is not None
         self._nudged = False
@@ -765,21 +768,26 @@ class LanSession(asyncio.DatagramProtocol):
             if rtp_pt == 0:
                 self.stats["Audio"] += 1
                 self._set_audio_codec("PCMU/8000/1")
-                self.audio_time = (self.audio_time + len(payload)) & 0xFFFFFFFF
-                self.packet("audio", payload, self.audio_time, False)
+                self._sound(payload, "PCMU/8000/1")
             elif rtp_pt == 8:
                 self.stats["Audio"] += 1
                 self._set_audio_codec("PCMA/8000/1")
-                self.audio_time = (self.audio_time + len(payload)) & 0xFFFFFFFF
-                self.packet("audio", payload, self.audio_time, False)
+                self._sound(payload, "PCMA/8000/1")
             elif len(payload) % 2 == 0:
                 self.stats["Audio"] += 1
                 self._set_audio_codec("L16/8000/1")
                 # L16 RTP is network byte order; the verified camera supplies little endian PCM.
                 pcm = bytearray(payload)
                 pcm[0::2], pcm[1::2] = payload[1::2], payload[0::2]
-                self.audio_time = (self.audio_time + len(payload) // 2) & 0xFFFFFFFF
-                self.packet("audio", bytes(pcm), self.audio_time, False)
+                self._sound(bytes(pcm), "L16/8000/1")
+
+    def _sound(self, payload: bytes, codec: str) -> None:
+        if self.enhancer:
+            payload = self.enhancer(payload, codec)
+        if payload:
+            samples = len(payload) // 2 if codec.startswith("L16") else len(payload)
+            self.audio_time = (self.audio_time + samples) & 0xFFFFFFFF
+            self.packet("audio", payload, self.audio_time, False)
 
     async def set_dp(self, index: str, value) -> None:
         await self.signaling.set_dp(index, value)

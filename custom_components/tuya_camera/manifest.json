@@ -16,7 +16,8 @@
   "requirements": [
     "aiortc@https://github.com/aiortc/aiortc/archive/10ccd168528d93996d013d0ecfae679c3a764b68.zip",
     "paho-mqtt>=2.1.0",
+    "pyspeex-noise",
     "tinytuya==1.22.0"
   ],
-  "version": "0.6.0.post4"
+  "version": "0.6.0.post5"
 }

@@ -95,6 +95,9 @@
   },
   "entity": {
     "switch": {
+      "voice_enhancement": {
+        "name": "Realce de voz"
+      },
       "basic_indicator": {
         "name": "LED indicador"
       },

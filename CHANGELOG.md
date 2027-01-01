@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0.post5 — Clearer sound in both directions (fork)
+
+- Make the voice sent to a video intercom louder: 12 dB by default, adjustable
+  from 0 to 24 dB with the new "Microphone gain" control, also during a call.
+- Cut the rumble, lower the noise and level the voices in the sound that comes
+  from a video intercom. The new "Voice enhancement" switch turns it off.
+- Return a dark snapshot within a few seconds when the whole scene is black,
+  instead of waiting for up to 40 seconds.
+
 ## 0.6.0.post4 — Correct status after closing the video (fork)
 
 - Ignore pictures that arrive while a session is closing. They came out of the
