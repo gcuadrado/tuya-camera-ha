@@ -184,7 +184,8 @@ async def test_microphone_joins_a_running_video_without_interrupting_it(monkeypa
 async def test_color_view_opens_the_speaker_silently_and_night_view_restarts(monkeypatch, socket_enabled):
     """Opening the speaker is what takes the real intercom out of night vision."""
     camera = Intercom()
-    runtime = MediaRuntime(None, {"cameras": [], "uid": "uid"}, lambda: None, lambda: None)
+    runtime = MediaRuntime.__new__(MediaRuntime)  # Only the viewers matter here, not the account.
+    runtime.media = {}
     monkeypatch.setattr(pace, "_calls", {})
 
     async def act(viewer, session):
